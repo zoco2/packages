@@ -1,64 +1,58 @@
+<!-- 经营概览工作台（遵循美拓 60-30-7-3 Bento 卡片、黑色毛玻璃分段切换与 9 档字阶；页面零说明废话，口径说明仅保留于代码注释） -->
+<!-- 统计口径说明（仅代码内部留存）：
+     1. 期间指标（财务核心指标、趋势图、经营明细、分布图、业务排行）按所选北京时间日期范围统计；
+     2. 账户与资源快照展示更新时实时总量与可用余额，不随日期筛选回溯；
+     3. 各趋势分组独立单位，不同来源分别汇总，不计算现金利润；任务统计仅涵盖接入统一任务记录的顶层任务。 -->
 <template>
     <div class="operations-dashboard">
-        <header class="operations-header">
-            <div>
-                <h1>{{ scope === 'platform' ? '平台运营' : '经营概览' }}</h1>
-                <p>
-                    {{
-                        scope === 'platform'
-                            ? '租户、收款与统一任务的运营情况'
-                            : '用户、收款与创作业务的运营情况'
-                    }}
-                </p>
-            </div>
-            <div class="refresh-area">
-                <span>更新于 {{ updatedText }}</span
-                ><el-button :loading="loading" @click="refresh"
-                    >刷新数据</el-button
-                >
-            </div>
-        </header>
-
-        <section class="operations-panel filters" aria-label="统计日期筛选">
-            <div class="range-buttons">
-                <el-radio-group
-                    v-model="range"
-                    aria-label="统计时间范围"
-                    @change="changeRange"
-                    ><el-radio-button
+        <!-- 顶部筛选与刷新控制栏（首屏直接进入业务操作，不重复渲染页面大标题） -->
+        <section class="operations-toolbar" aria-label="统计日期筛选">
+            <div class="operations-toolbar__left">
+                <div class="segment-pill" role="group" aria-label="统计时间范围">
+                    <button
                         v-for="item in ranges"
                         :key="item.value"
-                        :label="item.value"
-                        >{{ item.label }}</el-radio-button
-                    ></el-radio-group
-                >
+                        type="button"
+                        class="segment-pill__btn"
+                        :aria-pressed="range === item.value"
+                        @click="selectRange(item.value)"
+                    >
+                        {{ item.label }}
+                    </button>
+                </div>
+                <div v-if="range === 'custom'" class="custom-range">
+                    <el-date-picker
+                        v-model="dates"
+                        type="daterange"
+                        class="pc-library-filter"
+                        value-format="YYYY-MM-DD"
+                        format="YYYY-MM-DD"
+                        range-separator="至"
+                        start-placeholder="开始日期"
+                        end-placeholder="结束日期"
+                        :disabled-date="futureDate"
+                        aria-label="自定义统计日期"
+                    />
+                    <el-button type="primary" @click="applyDates">查询</el-button>
+                </div>
             </div>
-            <div v-if="range === 'custom'" class="custom-range">
-                <el-date-picker
-                    v-model="dates"
-                    type="daterange"
-                    value-format="YYYY-MM-DD"
-                    format="YYYY-MM-DD"
-                    range-separator="至"
-                    start-placeholder="开始日期"
-                    end-placeholder="结束日期"
-                    :disabled-date="futureDate"
-                    aria-label="自定义统计日期"
-                /><el-button type="primary" @click="applyDates">查询</el-button>
+            <div class="refresh-area">
+                <span class="refresh-time">{{ rangeText }}</span>
+                <span class="refresh-divider" aria-hidden="true"></span>
+                <span class="refresh-time">{{ updatedText }}</span>
+                <el-button :loading="loading" @click="refresh">刷新数据</el-button>
             </div>
             <p v-if="dateError" class="error-text" role="alert">
                 {{ dateError }}
             </p>
-            <p class="scope-note">
-                {{ rangeText }} · 北京时间 ·
-                期间指标按所选日期统计，账户总量与余额为更新时快照
-            </p>
         </section>
+
         <section v-if="error" class="operations-panel failure" role="alert">
             <h2>运营数据加载失败</h2>
             <p>{{ error }}</p>
             <el-button type="primary" @click="refresh">重试</el-button>
         </section>
+
         <div
             v-if="loading && !data"
             class="operations-panel"
@@ -67,58 +61,17 @@
         >
             <el-skeleton :rows="8" animated />
         </div>
+
         <template v-if="data">
             <el-alert
-                v-if="data.status === 'partial' || data.status === 'error'"
-                :title="
-                    data.status === 'error'
-                        ? '统计来源暂不可用，请刷新重试'
-                        : '部分统计来源暂不可用，已展示其余真实数据'
-                "
+                v-if="data.status === 'error'"
+                title="统计来源暂不可用，请刷新重试"
                 type="warning"
                 :closable="false"
                 show-icon
             />
-            <el-alert
-                v-if="data.status === 'empty'"
-                title="所选期间暂无业务数据，以下零值来自真实统计"
-                type="info"
-                :closable="false"
-            />
-            <section class="operations-panel trend-panel">
-                <div class="panel-heading">
-                    <h2>业务趋势</h2>
-                    <span
-                        >{{
-                            data.range.bucket === 'hour' ? '按小时' : '按日'
-                        }}汇总，各图独立单位</span
-                    >
-                </div>
-                <el-tabs v-model="trendKey"
-                    ><el-tab-pane
-                        v-for="item in trendGroups"
-                        :key="item.key"
-                        :name="item.key"
-                        :label="item.label"
-                /></el-tabs>
-                <template v-if="currentSeries.length"
-                    ><v-charts
-                        class="trend-chart"
-                        :option="trendOption"
-                        autoresize
-                        :update-options="{ notMerge: true }"
-                        :aria-label="trendDescription"
-                    />
-                    <p class="chart-summary">
-                        {{ trendDescription }}
-                    </p></template
-                >
-                <el-empty
-                    v-else
-                    :image-size="70"
-                    description="该趋势的统计来源暂不可用"
-                />
-            </section>
+
+            <!-- 期间财务核心指标（4 列纯白 Bento 卡片 + tabular-nums 28px 大数字） -->
             <section class="headline-metrics" aria-label="期间财务核心指标">
                 <article
                     v-for="item in metricLayout.highlights"
@@ -127,78 +80,93 @@
                     :style="metricAccent(item.tone)"
                 >
                     <div class="headline-topline">
-                        <span class="metric-badge" aria-hidden="true"
-                            ><el-icon :size="22"
-                                ><component
-                                    :is="metricIcons[item.icon]" /></el-icon
-                        ></span>
-                        <el-tooltip
-                            :content="metricHelp(item.metric)"
-                            placement="top"
-                            ><span
+                        <span class="metric-badge" aria-hidden="true">
+                            <el-icon :size="20">
+                                <component :is="metricIcons[item.icon]" />
+                            </el-icon>
+                        </span>
+                        <el-tooltip :content="metricHelp(item.metric)" placement="top">
+                            <span
                                 class="metric-info"
                                 tabindex="0"
                                 :aria-label="metricHelp(item.metric)"
-                                ><el-icon :size="15"
-                                    ><InfoFilled /></el-icon></span
-                        ></el-tooltip>
+                            >
+                                <el-icon :size="16"><InfoFilled /></el-icon>
+                            </span>
+                        </el-tooltip>
                     </div>
                     <h2 class="headline-label">
                         {{ item.metric?.label || item.label }}
                     </h2>
                     <div class="headline-value">
                         <span
-                            v-if="
-                                item.key !== 'paid_orders' &&
-                                item.metric?.value != null
-                            "
+                            v-if="item.key !== 'paid_orders' && item.metric?.value != null"
                             class="headline-currency"
                             >¥</span
-                        >{{ formatHeadlineValue(item.metric?.value, item.key)
-                        }}<small>{{ item.metric?.unit || item.unit }}</small>
-                    </div>
-                    <div
-                        class="headline-comparison"
-                        :class="`is-${metricComparison(item.metric).state}`"
-                    >
-                        <span>{{ metricComparison(item.metric).label }}</span>
-                        <b v-if="metricComparison(item.metric).value"
-                            ><el-icon aria-hidden="true"
-                                ><TopRight
-                                    v-if="
-                                        metricComparison(item.metric).state ===
-                                        'up'
-                                    " /><BottomRight
-                                    v-else-if="
-                                        metricComparison(item.metric).state ===
-                                        'down'
-                                    " /><Minus v-else /></el-icon
-                            >{{ metricComparison(item.metric).value }}</b
                         >
+                        <span>{{ formatHeadlineValue(item.metric?.value, item.key) }}</span>
+                        <small>{{ item.metric?.unit || item.unit }}</small>
                     </div>
-                    <p class="headline-previous">
-                        {{
-                            metricComparison(item.metric).previous ||
-                            '所选期间统计'
-                        }}
-                    </p>
-                </article>
-            </section>
-            <section
-                class="operations-panel business-metrics"
-                aria-label="期间经营明细"
-            >
-                <div class="panel-heading">
-                    <div>
-                        <h2>期间经营明细</h2>
-                        <p class="section-description">
-                            任务、点数与账户指标分别核对
+                    <div class="headline-footer">
+                        <div
+                            class="headline-comparison"
+                            :class="`is-${metricComparison(item.metric).state}`"
+                        >
+                            <span>{{ metricComparison(item.metric).label }}</span>
+                            <b v-if="metricComparison(item.metric).value">
+                                <el-icon aria-hidden="true">
+                                    <TopRight v-if="metricComparison(item.metric).state === 'up'" />
+                                    <BottomRight
+                                        v-else-if="metricComparison(item.metric).state === 'down'"
+                                    />
+                                    <Minus v-else />
+                                </el-icon>
+                                {{ metricComparison(item.metric).value }}
+                            </b>
+                        </div>
+                        <p class="headline-previous">
+                            {{ metricComparison(item.metric).previous || '\u00A0' }}
                         </p>
                     </div>
-                    <span
-                        >{{ data.range.start_date }} 至
-                        {{ data.range.end_date }}</span
-                    >
+                </article>
+            </section>
+
+            <!-- 业务趋势（标题与黑色毛玻璃分段页签同行，零多余文字占用视口） -->
+            <section class="operations-panel trend-panel">
+                <div class="panel-heading">
+                    <h2>业务趋势</h2>
+                    <div class="segment-pill" role="tablist" aria-label="业务趋势分类">
+                        <button
+                            v-for="item in trendGroups"
+                            :key="item.key"
+                            type="button"
+                            role="tab"
+                            class="segment-pill__btn"
+                            :aria-selected="trendKey === item.key"
+                            @click="trendKey = item.key"
+                        >
+                            {{ item.label }}
+                        </button>
+                    </div>
+                </div>
+                <v-charts
+                    v-if="currentSeries.length"
+                    class="trend-chart"
+                    :option="trendOption"
+                    autoresize
+                    :update-options="{ notMerge: true }"
+                    :aria-label="trendDescription"
+                />
+                <el-empty v-else :image-size="64" description="暂无趋势数据" />
+            </section>
+
+            <!-- 期间经营明细（纯白面板 + 无边框冷灰平铺子格，禁止卡片套卡片） -->
+            <section class="operations-panel business-metrics" aria-label="期间经营明细">
+                <div class="panel-heading">
+                    <h2>期间经营明细</h2>
+                    <span class="panel-meta">
+                        {{ data.range.start_date }} 至 {{ data.range.end_date }}
+                    </span>
                 </div>
                 <dl class="detail-metrics-grid">
                     <div
@@ -209,197 +177,144 @@
                     >
                         <span class="detail-category">{{ item.category }}</span>
                         <dt>
-                            <span>{{ item.metric.label }}</span
-                            ><el-tooltip
-                                :content="metricHelp(item.metric)"
-                                placement="top"
-                                ><span
+                            <span>{{ item.metric.label }}</span>
+                            <el-tooltip :content="metricHelp(item.metric)" placement="top">
+                                <span
                                     class="metric-info"
                                     tabindex="0"
                                     :aria-label="metricHelp(item.metric)"
-                                    ><el-icon :size="13"
-                                        ><InfoFilled /></el-icon></span
-                            ></el-tooltip>
+                                >
+                                    <el-icon :size="14"><InfoFilled /></el-icon>
+                                </span>
+                            </el-tooltip>
                         </dt>
                         <dd class="detail-value">
-                            {{
-                                formatValue(
-                                    item.metric.value,
-                                    item.metric.unit === '%' ? 2 : 6
-                                )
-                            }}<small>{{ item.metric.unit }}</small>
+                            {{ formatValue(item.metric.value, item.metric.unit === '%' ? 2 : 6) }}
+                            <small>{{ item.metric.unit }}</small>
                         </dd>
                         <dd class="detail-comparison">
-                            <span>{{
-                                metricComparison(item.metric).label
-                            }}</span
-                            ><b v-if="metricComparison(item.metric).value">{{
-                                metricComparison(item.metric).value
-                            }}</b>
+                            <span>{{ metricComparison(item.metric).label }}</span>
+                            <b v-if="metricComparison(item.metric).value">
+                                {{ metricComparison(item.metric).value }}
+                            </b>
                         </dd>
                     </div>
                 </dl>
             </section>
+
+            <!-- 账户与资源快照 -->
             <section class="operations-panel snapshot-panel">
                 <div class="panel-heading">
-                    <div>
-                        <h2>账户与资源快照</h2>
-                        <p class="section-description">
-                            当前总量与可用余额，不随日期筛选回溯
-                        </p>
-                    </div>
-                    <span class="snapshot-time"
-                        ><el-icon aria-hidden="true"><Clock /></el-icon
-                        >更新时快照</span
-                    >
+                    <h2>账户与资源快照</h2>
+                    <span class="snapshot-time">
+                        <el-icon aria-hidden="true"><Clock /></el-icon>
+                        {{ updatedText }}
+                    </span>
                 </div>
                 <dl class="snapshot-grid">
-                    <div
-                        v-for="metric in snapshots"
-                        :key="metric.key"
-                        class="snapshot-item"
-                    >
+                    <div v-for="metric in snapshots" :key="metric.key" class="snapshot-item">
                         <dt>
-                            <span>{{ metric.label }}</span
-                            ><el-tooltip :content="metricHelp(metric)"
-                                ><span
+                            <span>{{ metric.label }}</span>
+                            <el-tooltip :content="metricHelp(metric)" placement="top">
+                                <span
                                     class="metric-info"
                                     tabindex="0"
                                     :aria-label="metricHelp(metric)"
-                                    ><el-icon :size="13"
-                                        ><InfoFilled /></el-icon></span
-                            ></el-tooltip>
+                                >
+                                    <el-icon :size="14"><InfoFilled /></el-icon>
+                                </span>
+                            </el-tooltip>
                         </dt>
                         <dd>
-                            {{ formatValue(metric.value, 6)
-                            }}<small>{{ metric.unit }}</small>
+                            {{ formatValue(metric.value, 6) }}
+                            <small>{{ metric.unit }}</small>
                         </dd>
-                        <span
-                            v-if="metric.status !== 'ready'"
-                            class="snapshot-unavailable"
-                            >来源暂不可用</span
-                        >
+                        <span v-if="metric.status !== 'ready'" class="snapshot-unavailable">
+                            暂不可用
+                        </span>
                     </div>
                 </dl>
             </section>
+
+            <!-- 分布统计 3 列 Bento 卡 -->
             <div class="distribution-grid">
-                <section
-                    v-for="item in distributions"
-                    :key="item.key"
-                    class="operations-panel"
-                >
+                <section v-for="item in distributions" :key="item.key" class="operations-panel">
                     <div class="panel-heading">
                         <h2>{{ item.label }}</h2>
-                        <span>{{ item.unit }}</span>
+                        <span class="panel-meta">{{ item.unit }}</span>
                     </div>
-                    <template
-                        v-if="
-                            item.status === 'ready' &&
-                            item.data.some((row) => row.value > 0)
-                        "
-                        ><v-charts
-                            class="pie-chart"
-                            :option="pieOption(item)"
-                            autoresize
-                            :update-options="{ notMerge: true }"
-                            :aria-label="
-                                chartSummary(item.label, item.data, item.unit)
-                            "
-                        />
-                        <p class="chart-summary">
-                            {{ chartSummary(item.label, item.data, item.unit) }}
-                        </p></template
-                    ><el-empty
+                    <v-charts
+                        v-if="item.status === 'ready' && item.data.some((row) => row.value > 0)"
+                        class="pie-chart"
+                        :option="pieOption(item)"
+                        autoresize
+                        :update-options="{ notMerge: true }"
+                        :aria-label="chartSummary(item.label, item.data, item.unit)"
+                    />
+                    <el-empty
                         v-else
-                        :image-size="70"
-                        :description="
-                            item.status === 'ready'
-                                ? '所选期间暂无数据'
-                                : '统计来源暂不可用'
-                        "
+                        :image-size="64"
+                        :description="item.status === 'ready' ? '暂无数据' : '暂不可用'"
                     />
                 </section>
             </div>
+
+            <!-- 业务排行（标题与黑色毛玻璃切换同行 + 14px 表格） -->
             <section class="operations-panel">
                 <div class="panel-heading">
                     <h2>业务排行</h2>
-                    <span>所选期间 · 最多前10项</span>
+                    <div class="segment-pill" role="tablist" aria-label="业务排行维度">
+                        <button
+                            v-for="item in rankings"
+                            :key="item.key"
+                            type="button"
+                            role="tab"
+                            class="segment-pill__btn"
+                            :aria-selected="rankingKey === item.key"
+                            @click="rankingKey = item.key"
+                        >
+                            {{ item.label }}
+                        </button>
+                    </div>
                 </div>
-                <el-tabs v-model="rankingKey"
-                    ><el-tab-pane
-                        v-for="item in rankings"
-                        :key="item.key"
-                        :name="item.key"
-                        :label="item.label" /></el-tabs
-                ><el-table
+                <el-table
                     :data="currentRanking?.rows || []"
                     :empty-text="
-                        currentRanking?.status === 'ready'
-                            ? '所选期间暂无排行数据'
-                            : '该排行的统计来源暂不可用'
+                        currentRanking?.status === 'ready' ? '暂无排行数据' : '统计暂不可用'
                     "
                     table-layout="auto"
-                    ><el-table-column
-                        type="index"
-                        label="排名"
-                        width="70"
-                    /><el-table-column
+                >
+                    <el-table-column type="index" label="排名" width="72" />
+                    <el-table-column
                         prop="name"
                         label="名称"
                         min-width="160"
                         show-overflow-tooltip
-                    /><el-table-column
+                    />
+                    <el-table-column
                         :label="`${currentRanking?.key === 'apps_by_points' || currentRanking?.key === 'tenants_by_points' ? '租户已结算点数' : '任务量'}（${currentRanking?.unit || ''}）`"
                         min-width="200"
-                        ><template #default="{ row }"
-                            ><div class="ranking-value">
+                    >
+                        <template #default="{ row }">
+                            <div class="ranking-value">
                                 <el-progress
                                     :percentage="rankPercent(row.value)"
                                     :show-text="false"
-                                /><b>{{ formatValue(row.value, 6) }}</b>
-                            </div></template
-                        ></el-table-column
-                    ><el-table-column
+                                />
+                                <b>{{ formatValue(row.value, 6) }}</b>
+                            </div>
+                        </template>
+                    </el-table-column>
+                    <el-table-column
                         v-if="currentRanking?.key === 'apps_by_points'"
                         label="用户已结算点数"
                         min-width="150"
-                        ><template #default="{ row }">{{
-                            formatValue(row.secondary_value, 6)
-                        }}</template></el-table-column
-                    ></el-table
-                >
-            </section>
-            <section class="operations-panel source-panel">
-                <el-collapse
-                    ><el-collapse-item name="sources" title="数据来源与统计口径"
-                        ><p>
-                            不同来源分别汇总，不计算现金利润；任务统计仅涵盖接入统一任务记录的顶层任务。
-                        </p>
-                        <div
-                            v-for="source in data.sources"
-                            :key="source.key"
-                            class="source-row"
-                        >
-                            <b
-                                >{{ source.label }}
-                                <el-tag
-                                    size="small"
-                                    :type="
-                                        source.status === 'ready'
-                                            ? 'info'
-                                            : 'warning'
-                                    "
-                                    >{{
-                                        source.status === 'ready'
-                                            ? '可用'
-                                            : '暂不可用'
-                                    }}</el-tag
-                                ></b
-                            >
-                            <p>{{ source.note }}</p>
-                        </div></el-collapse-item
-                    ></el-collapse
-                >
+                    >
+                        <template #default="{ row }">
+                            {{ formatValue(row.secondary_value, 6) }}
+                        </template>
+                    </el-table-column>
+                </el-table>
             </section>
         </template>
     </div>
@@ -508,7 +423,7 @@ const updatedText = computed(() =>
 const rangeText = computed(() =>
     data.value
         ? `${data.value.range.start_date} 至 ${data.value.range.end_date}`
-        : '选择日期后加载统计'
+        : '—'
 )
 const metricLayout = computed(() =>
     organizeMetrics(data.value?.metrics || [], props.scope)
@@ -548,16 +463,18 @@ let motion: MediaQueryList | undefined
 const motionChanged = (event: MediaQueryListEvent) => {
     reducedMotion.value = event.matches
 }
-const chartTokens = ref({ text: '#606266', border: '#e5e7eb' })
+const chartTokens = ref({ text: '#59595f', border: 'rgba(30, 35, 51, 0.08)' })
 function readChartTokens() {
     const styles = window.getComputedStyle(document.documentElement)
     chartTokens.value = {
         text:
+            styles.getPropertyValue('--pc-vi-text-secondary').trim() ||
             styles.getPropertyValue('--el-text-color-regular').trim() ||
-            (props.dark ? '#d6d8df' : '#606266'),
+            (props.dark ? '#c7cad4' : '#59595f'),
         border:
+            styles.getPropertyValue('--pc-vi-separator').trim() ||
             styles.getPropertyValue('--el-border-color-light').trim() ||
-            (props.dark ? '#3f424c' : '#e5e7eb')
+            (props.dark ? 'rgba(255,255,255,0.08)' : 'rgba(30, 35, 51, 0.08)')
     }
 }
 watch(() => [props.dark, props.theme], readChartTokens, {
@@ -595,7 +512,10 @@ const chartBase = computed(() => ({
     animationDuration: 500,
     animationDurationUpdate: 500,
     aria: { enabled: true },
-    textStyle: { color: textColor.value },
+    textStyle: {
+        color: textColor.value,
+        fontFamily: '"HarmonyOS Sans", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", Arial, sans-serif'
+    },
     legend: { type: 'scroll', textStyle: { color: textColor.value } },
     tooltip: { confine: true }
 }))
@@ -610,7 +530,7 @@ const taskColor = (key: string) => {
 const trendOption = computed(() => ({
     ...chartBase.value,
     tooltip: { trigger: 'axis', confine: true },
-    grid: { left: 20, right: 28, top: 52, bottom: 20, containLabel: true },
+    grid: { left: 20, right: 24, top: 48, bottom: 16, containLabel: true },
     legend: { ...chartBase.value.legend, top: 2 },
     xAxis: {
         type: 'category',
@@ -679,7 +599,7 @@ const pieOption = (item: Distribution) => ({
     series: [
         {
             type: 'pie',
-            radius: ['47%', '68%'],
+            radius: ['50%', '72%'],
             center: ['50%', '43%'],
             avoidLabelOverlap: true,
             label: { show: false },
@@ -730,7 +650,7 @@ const rankPercent = (value: number) =>
         )
     )
 function metricHelp(metric?: Metric) {
-    if (!metric) return '该统计来源尚未返回数据，请刷新后重试。'
+    if (!metric) return '暂未返回数据'
     const source = data.value?.sources.find(
         (item) => item.key === metric.source
     )
@@ -798,6 +718,11 @@ async function refresh() {
         if (alive && current()) loading.value = false
     }
 }
+function selectRange(nextRange: string) {
+    if (range.value === nextRange) return
+    range.value = nextRange
+    changeRange()
+}
 function changeRange() {
     dateError.value = ''
     requests.invalidate()
@@ -850,227 +775,280 @@ onBeforeUnmount(() => {
 <style scoped>
 .operations-dashboard {
     display: grid;
-    gap: 20px;
-    min-width: 0;
-    color: var(--el-text-color-primary);
-}
-.operations-header,
-.panel-heading {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
     gap: 16px;
-}
-.operations-header h1 {
-    font-size: 22px;
-    font-weight: 600;
-    margin: 0;
-}
-.operations-header p {
-    margin: 8px 0 0;
-    color: var(--el-text-color-regular);
-    font-size: 13px;
-}
-.refresh-area {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    flex-wrap: wrap;
-    font-size: 12px;
-    color: var(--el-text-color-regular);
-}
-.operations-panel {
     min-width: 0;
-    padding: 24px;
-    background: var(--el-bg-color);
-    border: 1px solid var(--el-border-color-light);
-    border-radius: 10px;
+    color: var(--pc-vi-text, #1c1c1e);
+    font-size: var(--font-size-body-medium, 14px);
+    line-height: var(--line-height-body-medium, 22px);
 }
-.operations-panel h2 {
-    font-size: 15px;
-    font-weight: 600;
-    margin: 0;
-}
-.panel-heading {
-    margin-bottom: 20px;
-}
-.panel-heading > span,
-.scope-note,
-.metric-note,
-.chart-summary {
-    font-size: 12px;
-    color: var(--el-text-color-regular);
-    line-height: 1.6;
-}
-.scope-note {
-    margin: 14px 0 0;
-}
-.filters {
+
+/* 顶部筛选与刷新栏：首屏零废话直入业务操作 */
+.operations-toolbar {
     display: flex;
     flex-wrap: wrap;
-    gap: 12px 20px;
     align-items: center;
+    justify-content: space-between;
+    gap: 12px 16px;
+    padding: 12px 16px;
+    background: var(--pc-vi-surface, #ffffff);
+    border: 1px solid var(--pc-vi-separator, rgba(30, 35, 51, 0.08));
+    border-radius: var(--pc-radius, 20px);
 }
-.filters .scope-note,
-.filters .error-text {
-    width: 100%;
-    margin: 0;
+
+.operations-toolbar__left {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
 }
-.range-buttons {
+
+/* 黑色毛玻璃分段切换器（符合美拓双极色彩铁律） */
+.segment-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 9999px;
+    background: var(--pc-track-muted, rgba(118, 118, 140, 0.1));
     max-width: 100%;
-    overflow: auto;
+    overflow-x: auto;
+    scrollbar-width: none;
 }
+.segment-pill::-webkit-scrollbar {
+    display: none;
+}
+
+.segment-pill__btn {
+    appearance: none;
+    border: none;
+    background: transparent;
+    height: 36px;
+    padding: 0 16px;
+    border-radius: 9999px;
+    font-family: var(--font-family-ui);
+    font-size: var(--font-size-mark-medium, 14px);
+    font-weight: 500;
+    line-height: var(--line-height-mark-medium, 22px);
+    color: var(--pc-vi-text-secondary, #59595f);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background var(--pc-duration-menu, 200ms)
+            var(--pc-ease-standard, cubic-bezier(0.2, 0.8, 0.2, 1)),
+        color var(--pc-duration-menu, 200ms)
+            var(--pc-ease-standard, cubic-bezier(0.2, 0.8, 0.2, 1));
+}
+
+.segment-pill__btn:not([aria-pressed='true']):not([aria-selected='true']):hover {
+    color: var(--pc-vi-text, #1c1c1e);
+    background: rgba(255, 255, 255, 0.56);
+}
+
+.segment-pill__btn[aria-pressed='true'],
+.segment-pill__btn[aria-selected='true'] {
+    background: var(
+        --pc-segment-selected-bg,
+        linear-gradient(180deg, rgba(43, 43, 48, 0.94), rgba(22, 22, 26, 0.89))
+    );
+    color: #ffffff;
+    font-weight: 600;
+    box-shadow: var(
+        --pc-shadow-segment-active,
+        inset 0 1px 0 rgba(255, 255, 255, 0.42),
+        inset 0 0 0 0.5px rgba(255, 255, 255, 0.4),
+        0 3px 10px rgba(22, 22, 26, 0.2)
+    );
+    backdrop-filter: blur(14px) saturate(155%);
+}
+
 .custom-range {
     display: flex;
+    align-items: center;
     gap: 8px;
     min-width: 0;
     flex-wrap: wrap;
 }
 .custom-range :deep(.el-date-editor) {
-    width: 300px;
+    width: 280px;
     max-width: 100%;
 }
+
+.refresh-area {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.refresh-time {
+    font-size: var(--font-size-body-small, 12px);
+    line-height: var(--line-height-body-small, 20px);
+    color: var(--pc-vi-text-supporting, #8a8a8f);
+    font-variant-numeric: tabular-nums;
+}
+
+.refresh-divider {
+    width: 1px;
+    height: 12px;
+    background: var(--pc-vi-separator, rgba(30, 35, 51, 0.08));
+}
+
+.operations-panel {
+    min-width: 0;
+    padding: 20px;
+    background: var(--pc-vi-surface, #ffffff);
+    border: 1px solid var(--pc-vi-separator, rgba(30, 35, 51, 0.08));
+    border-radius: var(--pc-radius, 20px);
+}
+
+.panel-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 16px;
+}
+
+.operations-panel h2 {
+    margin: 0;
+    font-size: var(--font-size-title-medium, 16px);
+    font-weight: 600;
+    line-height: var(--line-height-title-medium, 24px);
+    color: var(--pc-vi-text, #1c1c1e);
+}
+
+.panel-meta,
+.snapshot-time {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: var(--font-size-body-small, 12px);
+    line-height: var(--line-height-body-small, 20px);
+    color: var(--pc-vi-text-supporting, #8a8a8f);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+/* 4 列纯白核心财务指标 Bento 卡 */
 .headline-metrics {
     display: grid;
     grid-auto-rows: 1fr;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 16px;
+    gap: 12px;
 }
+
 .headline-card {
     display: flex;
     flex-direction: column;
     min-width: 0;
-    padding: 22px 24px 18px;
-    background: var(--el-bg-color);
-    border: 1px solid var(--el-border-color-light);
-    border-radius: 10px;
-    animation: metric-enter 360ms ease-out both;
+    padding: 20px;
+    background: var(--pc-vi-surface, #ffffff);
+    border: 1px solid var(--pc-vi-separator, rgba(30, 35, 51, 0.08));
+    border-radius: var(--pc-radius, 20px);
 }
-.headline-card:first-child {
-    border-color: color-mix(
-        in srgb,
-        var(--metric-accent) 40%,
-        var(--el-border-color-light)
-    );
-}
-.headline-card:first-child .headline-value {
-    color: color-mix(
-        in srgb,
-        var(--metric-accent) 55%,
-        var(--el-text-color-primary)
-    );
-}
-.headline-currency {
-    font-size: 18px;
-    font-weight: 500;
-    letter-spacing: 0;
-}
-.headline-card:nth-child(2) {
-    animation-delay: 30ms;
-}
-.headline-card:nth-child(3) {
-    animation-delay: 60ms;
-}
-.headline-card:nth-child(4) {
-    animation-delay: 90ms;
-}
+
 .headline-topline {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 18px;
+    margin-bottom: 16px;
 }
+
 .metric-badge {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     width: 40px;
     height: 40px;
-    border-radius: 10px;
+    border-radius: 50%;
     flex-shrink: 0;
-    background: var(--el-fill-color-light);
-    background: color-mix(
-        in srgb,
-        var(--metric-accent) 12%,
-        var(--el-bg-color)
-    );
-    color: var(--metric-accent);
-    color: color-mix(
-        in srgb,
-        var(--metric-accent) 75%,
-        var(--el-text-color-primary)
-    );
+    background: var(--pc-workspace-background, #f5f7fa);
+    color: var(--metric-accent, var(--brand-primary, #4f46e5));
 }
-.metric-badge.is-small {
-    width: 34px;
-    height: 34px;
-    border-radius: 8px;
-}
+
 .headline-label {
-    font-size: 13px;
-    font-weight: 400;
-    color: var(--el-text-color-regular);
-    line-height: 1.5;
     margin: 0;
+    font-size: var(--font-size-body-medium, 14px);
+    font-weight: 400;
+    line-height: var(--line-height-body-medium, 22px);
+    color: var(--pc-vi-text-secondary, #59595f);
 }
+
 .headline-value {
     display: flex;
     align-items: baseline;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 4px;
     margin-top: 8px;
-    margin-bottom: 18px;
-    min-height: 43px;
-    font-size: clamp(27px, 2.6vw, 34px);
+    margin-bottom: 16px;
+    font-size: var(--font-size-headline-medium, 28px);
     font-weight: 600;
-    letter-spacing: -0.6px;
-    line-height: 1.25;
+    line-height: var(--line-height-headline-medium, 36px);
+    color: var(--pc-vi-text, #1c1c1e);
     font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
 }
+
+.headline-currency {
+    font-size: var(--font-size-title-large, 20px);
+    font-weight: 500;
+    line-height: var(--line-height-title-large, 28px);
+}
+
 .headline-value small,
 .detail-value small,
 .snapshot-item small {
-    font-size: 12px;
+    font-size: var(--font-size-body-small, 12px);
     font-weight: 400;
-    color: var(--el-text-color-regular);
-    letter-spacing: 0;
+    line-height: var(--line-height-body-small, 20px);
+    color: var(--pc-vi-text-supporting, #8a8a8f);
 }
+
+.headline-footer {
+    margin-top: auto;
+    padding-top: 12px;
+    border-top: 1px solid var(--pc-vi-separator, rgba(30, 35, 51, 0.08));
+}
+
 .headline-comparison {
     display: flex;
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
-    gap: 6px 10px;
-    margin-top: auto;
-    padding-top: 14px;
-    border-top: 1px solid var(--el-border-color-lighter);
-    font-size: 12px;
-    line-height: 1.5;
-    color: var(--el-text-color-regular);
+    gap: 4px 8px;
+    font-size: var(--font-size-body-small, 12px);
+    line-height: var(--line-height-body-small, 20px);
+    color: var(--pc-vi-text-supporting, #8a8a8f);
 }
+
 .headline-comparison b {
     display: inline-flex;
     align-items: center;
-    gap: 3px;
-    font-size: 12px;
+    gap: 4px;
+    font-size: var(--font-size-mark-small, 12px);
     font-weight: 500;
-    color: var(--el-text-color-primary);
+    color: var(--pc-vi-text, #1c1c1e);
     font-variant-numeric: tabular-nums;
 }
+
+.headline-comparison.is-up b {
+    color: var(--pc-vi-success, #248a52);
+}
+
+.headline-comparison.is-down b {
+    color: var(--pc-vi-danger, #d92d20);
+}
+
 .headline-previous {
-    margin: 5px 0 0;
-    font-size: 12px;
-    color: var(--el-text-color-regular);
-    line-height: 1.5;
+    margin: 4px 0 0;
+    font-size: var(--font-size-body-small, 12px);
+    line-height: var(--line-height-body-small, 20px);
+    color: var(--pc-vi-text-supporting, #8a8a8f);
+    font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
 }
-.section-description {
-    margin: 5px 0 0;
-    font-size: 12px;
-    line-height: 1.6;
-    color: var(--el-text-color-regular);
-}
+
+/* 期间经营明细 & 快照：纯白面板内平铺冷灰无边框子格（无嵌套描边噪音） */
 .detail-metrics-grid {
     display: grid;
     grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -1078,181 +1056,171 @@ onBeforeUnmount(() => {
     gap: 12px;
     margin: 0;
 }
+
 .detail-metric {
     grid-column: span var(--detail-span);
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 7px;
+    gap: 8px;
     min-width: 0;
-    min-height: 148px;
-    padding: 16px 18px;
-    background: var(--el-fill-color-light);
-    border: 1px solid var(--el-border-color-lighter);
-    border-radius: 7px;
+    padding: 16px;
+    background: var(--pc-workspace-background, #f5f7fa);
+    border-radius: var(--pc-radius, 20px);
 }
+
 .detail-category {
-    font-size: 11px;
-    line-height: 1.5;
-    color: var(--el-text-color-regular);
+    font-size: var(--font-size-body-small, 12px);
+    line-height: var(--line-height-body-small, 20px);
+    color: var(--pc-vi-text-supporting, #8a8a8f);
 }
+
 .detail-metric dt,
 .snapshot-item dt {
     display: flex;
     align-items: center;
     gap: 6px;
     min-width: 0;
-    font-size: 12px;
-    line-height: 1.6;
-    color: var(--el-text-color-regular);
+    font-size: var(--font-size-body-medium, 14px);
+    line-height: var(--line-height-body-medium, 22px);
+    color: var(--pc-vi-text-secondary, #59595f);
 }
+
 .detail-metric dt > span:first-child {
     overflow-wrap: anywhere;
 }
+
 .detail-value {
-    margin: 2px 0 0;
+    margin: 0;
     display: flex;
     align-items: baseline;
     flex-wrap: wrap;
-    gap: 5px;
+    gap: 4px;
     min-width: 0;
-    font-size: 23px;
+    font-size: var(--font-size-title-large, 20px);
     font-weight: 600;
+    line-height: var(--line-height-title-large, 28px);
+    color: var(--pc-vi-text, #1c1c1e);
     font-variant-numeric: tabular-nums;
-    line-height: 1.35;
     overflow-wrap: anywhere;
 }
+
 .detail-comparison {
     margin: auto 0 0;
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: 4px 6px;
-    font-size: 12px;
-    line-height: 1.5;
-    color: var(--el-text-color-regular);
+    gap: 4px 8px;
+    font-size: var(--font-size-body-small, 12px);
+    line-height: var(--line-height-body-small, 20px);
+    color: var(--pc-vi-text-supporting, #8a8a8f);
 }
+
 .detail-comparison b {
     font-weight: 500;
-    color: var(--el-text-color-primary);
+    color: var(--pc-vi-text, #1c1c1e);
+    font-variant-numeric: tabular-nums;
 }
+
 .metric-info {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     flex-shrink: 0;
-    color: var(--el-text-color-regular);
+    color: var(--pc-vi-text-supporting, #8a8a8f);
     cursor: help;
-    border-radius: 3px;
+    border-radius: 50%;
+    transition: color var(--pc-duration-menu, 200ms)
+        var(--pc-ease-standard, cubic-bezier(0.2, 0.8, 0.2, 1));
 }
-.metric-info:focus-visible {
-    outline: 2px solid var(--el-color-primary);
-    outline-offset: 3px;
+
+.metric-info:hover {
+    color: var(--pc-vi-text, #1c1c1e);
 }
+
 .snapshot-grid {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 12px;
     margin: 0;
 }
+
 .snapshot-item {
     display: flex;
     flex-direction: column;
     justify-content: flex-start;
-    gap: 9px;
+    gap: 8px;
     min-width: 0;
-    padding: 16px 18px;
-    background: var(--el-fill-color-light);
-    border-radius: 7px;
+    padding: 16px;
+    background: var(--pc-workspace-background, #f5f7fa);
+    border-radius: var(--pc-radius, 20px);
 }
+
 .snapshot-item dd {
     display: flex;
     align-items: baseline;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 4px;
     margin: 0;
-    font-size: 21px;
-    line-height: 1.4;
+    font-size: var(--font-size-title-large, 20px);
+    line-height: var(--line-height-title-large, 28px);
     font-weight: 600;
+    color: var(--pc-vi-text, #1c1c1e);
     font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
 }
-.snapshot-time {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    white-space: nowrap;
-}
+
 .snapshot-unavailable {
-    font-size: 12px;
-    line-height: 1.5;
-    color: var(--el-text-color-regular);
+    font-size: var(--font-size-body-small, 12px);
+    line-height: var(--line-height-body-small, 20px);
+    color: var(--pc-vi-text-supporting, #8a8a8f);
 }
-@keyframes metric-enter {
-    from {
-        opacity: 0;
-        transform: translateY(4px);
-    }
-    to {
-        opacity: 1;
-        transform: translateY(0);
-    }
-}
+
 .trend-chart {
-    height: 320px;
+    height: 300px;
     width: 100%;
 }
+
 .distribution-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
-    gap: 20px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
     min-width: 0;
 }
+
 .pie-chart {
-    height: 260px;
+    height: 240px;
     width: 100%;
 }
-.chart-summary {
-    margin: 8px 0 0;
-}
+
 .ranking-value {
     display: flex;
     align-items: center;
-    gap: 14px;
+    gap: 12px;
 }
 .ranking-value :deep(.el-progress) {
     width: 140px;
     max-width: 45%;
 }
 .ranking-value b {
+    font-size: var(--font-size-body-medium, 14px);
     font-weight: 500;
     font-variant-numeric: tabular-nums;
 }
+
 .error-text {
-    color: var(--el-color-danger);
-    font-size: 13px;
+    width: 100%;
+    margin: 0;
+    color: var(--pc-vi-danger, #d92d20);
+    font-size: var(--font-size-body-small, 12px);
+    line-height: var(--line-height-body-small, 20px);
 }
+
 .failure p {
-    color: var(--el-text-color-regular);
-    margin: 14px 0;
+    color: var(--pc-vi-text-secondary, #59595f);
+    margin: 12px 0 16px;
 }
-.source-panel {
-    padding-top: 10px;
-    padding-bottom: 10px;
-}
-.source-panel :deep(.el-collapse) {
-    border: none;
-}
-.source-row {
-    padding: 12px 0;
-    border-top: 1px solid var(--el-border-color-lighter);
-}
-.source-row b {
-    font-weight: 500;
-}
-.source-row p {
-    margin: 6px 0 0;
-    color: var(--el-text-color-regular);
-}
+
 @media (max-width: 1200px) {
     .detail-metric {
         grid-column: auto;
@@ -1265,40 +1233,29 @@ onBeforeUnmount(() => {
     .snapshot-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
+    .distribution-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
 }
-@media (max-width: 850px) {
-    .headline-card {
-        padding: 20px;
-    }
-    .operations-header {
-        align-items: flex-start;
-        flex-direction: column;
-    }
-    .operations-panel {
-        padding: 20px;
-    }
+
+@media (max-width: 767px) {
     .panel-heading {
         align-items: flex-start;
-        flex-wrap: wrap;
+        flex-direction: column;
+        gap: 12px;
     }
-}
-@media (max-width: 480px) {
+    .distribution-grid,
     .headline-metrics,
     .detail-metrics-grid,
     .snapshot-grid {
         grid-template-columns: 1fr;
     }
-    .operations-panel {
+    .operations-panel,
+    .headline-card {
         padding: 16px;
     }
-    .operations-header h1 {
-        font-size: 20px;
-    }
-    .refresh-area {
-        gap: 8px;
-    }
-    .trend-chart {
-        height: 280px;
+    .segment-pill__btn {
+        height: 44px;
     }
     .custom-range {
         width: 100%;
@@ -1307,10 +1264,8 @@ onBeforeUnmount(() => {
         width: 100%;
         min-width: 0;
     }
-    .chart-summary {
-        overflow-wrap: anywhere;
-    }
 }
+
 @media (prefers-reduced-motion: reduce) {
     .operations-dashboard :deep(*),
     .operations-dashboard :deep(*::before),
